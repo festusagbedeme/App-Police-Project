@@ -38,6 +38,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.showAbout()
             }
         }
+        if let directory = environment["APPOLICE_SNAPSHOT_DIR"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                guard let self else { return }
+                SnapshotRenderer.renderAll(model: self.model, to: directory)
+                NSApp.terminate(nil)
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -49,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        model?.stopMonitoring()
+        model?.shutdown()
         // Never leave throttled processes stopped after AppPolice quits.
         proc_cpulim_suspend_wait()
     }

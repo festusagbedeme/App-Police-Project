@@ -32,10 +32,26 @@ CONFIG="${CONFIG:-release}"
 BUILD_DIR="$ROOT/build"
 APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
 
-echo "==> Building $APP_NAME ($CONFIG)…"
-swift build -c "$CONFIG"
+# Optional space-separated architecture list for universal builds, e.g.
+# ARCHS="arm64 x86_64" ./build.sh (needs a full Xcode install; the GitHub
+# Actions release workflow uses this).
+ARCH_ARGS=()
+for arch in ${ARCHS:-}; do
+  ARCH_ARGS+=(--arch "$arch")
+done
 
-BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
+run_swift_build() {
+  if [[ ${#ARCH_ARGS[@]} -gt 0 ]]; then
+    swift build -c "$CONFIG" "${ARCH_ARGS[@]}" "$@"
+  else
+    swift build -c "$CONFIG" "$@"
+  fi
+}
+
+echo "==> Building $APP_NAME ($CONFIG)…"
+run_swift_build
+
+BIN_DIR="$(run_swift_build --show-bin-path)"
 BIN_PATH="$BIN_DIR/$APP_NAME"
 if [[ ! -x "$BIN_PATH" ]]; then
   echo "error: compiled binary not found at $BIN_PATH" >&2

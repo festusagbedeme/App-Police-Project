@@ -1,0 +1,57 @@
+name: Release
+
+# Tag pushes like v2.1.0 build a universal AppPolice.app, zip it with a
+# SHA-256 checksum and publish a GitHub Release from docs/releases/<version>.md.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Build universal app
+        run: ./build.sh
+        env:
+          CONFIG: release
+          ARCHS: arm64 x86_64
+
+      - name: Verify architectures
+        run: |
+          lipo -archs build/AppPolice.app/Contents/MacOS/AppPolice
+          lipo -archs build/AppPolice.app/Contents/MacOS/AppPolice | grep -q arm64
+          lipo -archs build/AppPolice.app/Contents/MacOS/AppPolice | grep -q x86_64
+
+      - name: Package
+        id: package
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          cd build
+          ZIP="AppPolice-${VERSION}-macOS.zip"
+          ditto -c -k --sequesterRsrc --keepParent AppPolice.app "$ZIP"
+          shasum -a 256 "$ZIP" | tee "$ZIP.sha256"
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          ZIP="${{ steps.package.outputs.zip }}"
+          NOTES="docs/releases/${VERSION}.md"
+          if [ -f "$NOTES" ]; then
+            gh release create "$GITHUB_REF_NAME" "build/$ZIP" "build/$ZIP.sha256" \
+              --title "AppPolice ${VERSION}" --notes-file "$NOTES" --latest
+          else
+            gh release create "$GITHUB_REF_NAME" "build/$ZIP" "build/$ZIP.sha256" \
+              --title "AppPolice ${VERSION}" --generate-notes --latest
+          fi

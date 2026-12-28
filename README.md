@@ -11,26 +11,36 @@ icons are back, and the proven C CPU-limiter core is reused and updated.
 ## Screenshots
 
 <p align="center">
-  <img src="docs/dashboard.png" alt="AppPolice dashboard with Low Power Mode active, per-app CPU limits, Police All and Police/Release buttons" width="396">
+  <img src="docs/dashboard.png" alt="AppPolice dashboard with Keep Awake active, per-app CPU limits, Police All and Police/Release buttons" width="396">
 </p>
 
-<p align="center"><sub><b>Dashboard</b> — live CPU usage, per-app limits and one-click Police/Release buttons, with Low Power Mode active at 10%.</sub></p>
+<p align="center"><sub><b>Dashboard</b> — live CPU usage, per-app limits, one-click Police/Release buttons and a Keep Awake banner with its one-click Turn Off.</sub></p>
 
 <table>
   <tr>
     <td align="center" valign="top" width="50%">
-      <img src="docs/settings-general.png" alt="AppPolice Settings — General tab" width="380"><br>
-      <sub><b>General</b> — system processes, restore, launch at login, sorting</sub>
+      <img src="docs/settings-battery.png" alt="AppPolice Settings — Battery tab with battery health" width="380"><br>
+      <sub><b>Battery</b> — battery health, cycle count, temperature, power draw, Low Power Mode, auto-on-battery rule, background throttling</sub>
     </td>
     <td align="center" valign="top" width="50%">
-      <img src="docs/settings-battery.png" alt="AppPolice Settings — Battery tab" width="380"><br>
-      <sub><b>Battery</b> — Low Power Mode, auto-on-battery rule, background throttling</sub>
+      <img src="docs/settings-keepawake.png" alt="AppPolice Settings — Keep Awake tab" width="380"><br>
+      <sub><b>Keep Awake</b> — Screen or Mac mode, timed sessions, low-battery and heat auto-off safety</sub>
     </td>
   </tr>
   <tr>
     <td align="center" valign="top" width="50%">
+      <img src="docs/settings-general.png" alt="AppPolice Settings — General tab" width="380"><br>
+      <sub><b>General</b> — system processes, restore, launch at login, light/dark appearance, sorting</sub>
+    </td>
+    <td align="center" valign="top" width="50%">
       <img src="docs/settings-limiter.png" alt="AppPolice Settings — CPU Limiter tab" width="380"><br>
       <sub><b>CPU Limiter</b> — quick limit, limiter interval, clear all limits</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <img src="docs/settings-battery-dark.png" alt="AppPolice Settings in dark appearance" width="380"><br>
+      <sub><b>Dark appearance</b> — follow the system or force Light/Dark for AppPolice</sub>
     </td>
     <td align="center" valign="top" width="50%">
       <img src="docs/about.png" alt="About AppPolice window" width="300"><br>
@@ -63,6 +73,23 @@ icons are back, and the proven C CPU-limiter core is reused and updated.
 - **Background app throttling** — optionally caps every app that is not
   frontmost at a configurable background limit. Switching apps takes effect
   instantly in both directions; the frontmost app always runs unthrottled.
+- **Battery health** — a dedicated Battery tab shows health percentage (full
+  charge capacity vs. original design capacity), condition, cycle count,
+  battery temperature, live power draw, adapter wattage and a gentle
+  over-90% charging tip. Readings come straight from the battery controller in
+  the I/O Registry and work on both Intel and Apple silicon Macs.
+- **Keep Awake, modelled on Mac 4 Breakfast** — keep the **Screen** on
+  (display + Mac stay awake) or keep the **Mac** awake while the display may
+  sleep, from the mug button in the dashboard header, the `⋯` menu, the status
+  item's right-click menu or Settings → Keep Awake. Includes timed sessions
+  (30 m / 1 h / 2 h / 4 h / 8 h or until turned off) and a safety auto-off
+  that ends the session when the battery drops to 10/15/20/25% or the battery
+  stays at 40/45/50 °C for about a minute. The assertion is released the
+  moment Keep Awake is turned off or AppPolice quits.
+- **Appearance switch** — follow macOS or force Light or Dark for AppPolice
+  alone, from Settings → General, the `⋯` menu or the right-click menu.
+- **Battery percentage in the menu bar** — optionally show the current level
+  next to the classic AppPolice shield.
 - **Pause / resume all limits** instantly, from the dashboard or the status
   item's right-click menu.
 - **Saved limits** — limits are remembered per application/process and can be
@@ -73,9 +100,9 @@ icons are back, and the proven C CPU-limiter core is reused and updated.
 - **Adjustable limiter interval** (10–50 ms) to trade responsiveness for
   lower overhead.
 - **Built-in update check** against GitHub Releases.
-- **Native light and dark appearance** that keeps the classic AppPolice
-  shield app icon and menu bar icon, modernized with a native SwiftUI
-  interface.
+- **Native light and dark appearance** (system, light, or dark) that keeps the
+  classic AppPolice shield app icon and menu bar icon, modernized with a
+  native SwiftUI interface.
 
 ## Efficiency
 
@@ -87,6 +114,10 @@ icons are back, and the proven C CPU-limiter core is reused and updated.
   UI updates responsive.
 - Power source, battery level and macOS Low Power Mode are observed through
   event-driven IOKit / Foundation notifications — there is no battery polling.
+  Battery health, temperature and power draw are re-read on those events and
+  while the Battery tab is open.
+- Keep Awake uses a single IOPM assertion; its 30-second safety tick only runs
+  while a session is active.
 - Background throttling and automatic Low Power Mode are driven by workspace
   notifications, so they cost nothing until something actually changes.
 - Process metadata (names, icons, start times) is cached per PID and CPU
@@ -99,7 +130,7 @@ icons are back, and the proven C CPU-limiter core is reused and updated.
 ## Download & install
 
 Get the latest build from [Releases](https://github.com/festusagbedeme/App-Police-Project/releases/latest)
-(`AppPolice-2.0.0-macOS.zip`).
+(`AppPolice-2.1.0-macOS.zip`, universal for Apple silicon and Intel).
 
 1. Unzip the download and move `AppPolice.app` to `/Applications`.
 2. Because the build is ad-hoc signed (not notarized), the first launch needs
@@ -110,8 +141,8 @@ Get the latest build from [Releases](https://github.com/festusagbedeme/App-Polic
 ## Usage
 
 - **Left-click** the shield in the menu bar to open the dashboard.
-- **Right-click** the shield for quick actions (Low Power Mode, pause/resume,
-  preferences, about, quit).
+- **Right-click** the shield for quick actions (Low Power Mode, Keep Awake
+  modes and timers, appearance, pause/resume, preferences, about, quit).
 - Click a process row to expand its inspector, then drag the slider or pick a
   preset. `No Limit` removes the limit.
 - Click **Police** on any row to immediately apply the quick limit; click
@@ -126,11 +157,23 @@ Get the latest build from [Releases](https://github.com/festusagbedeme/App-Polic
 - Click the **bolt** button in the dashboard header (or use the status item's
   right-click menu, or the `⋯` menu) to turn Low Power Mode on or off. A
   banner shows when it is active, with a one-click **Turn Off** button.
+- Click the **mug** button in the dashboard header to keep the screen and Mac
+  awake (click again to turn off); use the `⋯` menu, the right-click menu or
+  Settings → Keep Awake to pick **Mac** mode (display may sleep) or a timer.
+  A banner shows the active mode and remaining time. Keep Awake never blocks
+  closing the lid, and switches itself off at your chosen low-battery level or
+  when the battery runs too hot.
 - Open **AppPolice Settings → Battery** (from the dashboard's `⋯` menu or the
-  status item's right-click menu) to choose the Low Power Mode application limit,
-  enable automatic Low Power Mode on battery and pick its threshold, and turn
-  on background app throttling with its own limit. The tab also shows live
-  battery and power-source status.
+  status item's right-click menu) to see battery health, cycle count,
+  temperature, capacity, live power draw and adapter wattage; choose the Low
+  Power Mode application limit, enable automatic Low Power Mode on battery and
+  pick its threshold, and turn on background app throttling with its own
+  limit. The tab also shows live battery and power-source status.
+- Settings → **Keep Awake** holds the Off / Screen / Mac mode, the session
+  timer (until turned off, 30 minutes to 8 hours) and the safety auto-off
+  thresholds. Settings → **General** has the appearance picker (System /
+  Light / Dark), and Settings → **Battery** has the optional battery
+  percentage next to the menu bar shield.
 - Low Power Mode and background throttling never overwrite your saved limits.
   They temporarily cap applications (respecting a stricter manual limit); when
   the policy stops applying, each process gets its previous limit back. If you
@@ -141,9 +184,11 @@ Get the latest build from [Releases](https://github.com/festusagbedeme/App-Polic
 
 ## Compatibility
 
-AppPolice 2.0 keeps the same bundle identifier (`com.definemac.AppPolice`) and
+AppPolice 2.1 keeps the same bundle identifier (`com.definemac.AppPolice`) and
 preference keys as v1.1. Existing saved CPU limits, sorting, "show system
-processes" and "restore limits" settings carry over automatically.
+processes" and "restore limits" settings carry over automatically. New 2.1
+options (appearance, Keep Awake, battery in the menu bar) use their own
+`AP…` keys and leave existing settings untouched.
 
 Requires macOS 13 Ventura or later.
 
@@ -155,6 +200,7 @@ is needed.
 ```sh
 ./build.sh              # builds build/AppPolice.app
 ./build.sh --install    # builds, backs up any installed copy, installs to /Applications and launches
+ARCHS="arm64 x86_64" ./build.sh   # universal build (needs full Xcode)
 ```
 
 `./build.sh --install` quits any running AppPolice instance gracefully before

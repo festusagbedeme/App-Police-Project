@@ -63,6 +63,21 @@ final class StatusBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
                 self?.updateStatusIcon(paused: value.0, hasActiveLimits: !value.1.isEmpty)
             }
             .store(in: &cancellables)
+
+        model.$showBatteryInMenuBar
+            .combineLatest(model.$batteryPercent, model.$isOnBattery, model.$isCharging)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.updateStatusTitle()
+            }
+            .store(in: &cancellables)
+
+        model.$keepAwakeMode
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.updateStatusTooltip()
+            }
+            .store(in: &cancellables)
     }
 
     // MARK: - Status icon
@@ -89,13 +104,43 @@ final class StatusBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
         statusItem.button?.image = Self.statusImage()
         // Keep the classic shield icon; dim it while every limit is paused.
         statusItem.button?.appearsDisabled = paused
-        if paused {
-            statusItem.button?.toolTip = "AppPolice — limits paused"
-        } else if hasActiveLimits {
-            statusItem.button?.toolTip = "AppPolice — \(model.activeLimits.count) limit(s) active"
+        updateStatusTooltip()
+    }
+
+    /// Optionally shows the battery percentage next to the shield, like the
+    /// battery readout in Mac 4 Breakfast's menu bar.
+    private func updateStatusTitle() {
+        guard let button = statusItem.button else { return }
+        if model.showBatteryInMenuBar, let percent = model.batteryPercent {
+            statusItem.length = NSStatusItem.variableLength
+            button.imagePosition = .imageLeading
+            button.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+            button.title = " \(percent)%"
         } else {
-            statusItem.button?.toolTip = "AppPolice — CPU limiter"
+            statusItem.length = NSStatusItem.squareLength
+            button.imagePosition = .imageOnly
+            button.title = ""
         }
+        updateStatusTooltip()
+    }
+
+    private func updateStatusTooltip() {
+        var summary: String
+        if model.allLimitsPaused {
+            summary = "AppPolice — limits paused"
+        } else if !model.activeLimits.isEmpty {
+            summary = "AppPolice — \(model.activeLimits.count) limit(s) active"
+        } else {
+            summary = "AppPolice — CPU limiter"
+        }
+        if model.keepAwakeMode != .off {
+            summary += " · Keep Awake: \(model.keepAwakeMode.title)"
+        }
+        if let percent = model.batteryPercent {
+            let state = model.isCharging ? "charging" : (model.isOnBattery ? "on battery" : "plugged in")
+            summary += " · \(percent)% \(state)"
+        }
+        statusItem.button?.toolTip = summary
     }
 
     // MARK: - Click handling
@@ -162,6 +207,46 @@ final class StatusBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
         let lowPowerItem = NSMenuItem(title: "Turn On Low Power Mode", action: #selector(contextToggleLowPower(_:)), keyEquivalent: "")
         lowPowerItem.target = self
         menu.addItem(lowPowerItem)
+
+        let keepAwakeItem = NSMenuItem(title: "Keep Awake", action: nil, keyEquivalent: "")
+        let keepAwakeMenu = NSMenu(title: "Keep Awake")
+        for mode in KeepAwakeMode.allCases {
+            let title: String
+            switch mode {
+            case .off: title = "Off"
+            case .screen: title = "Screen — display stays on"
+            case .mac: title = "Mac — display may sleep"
+            }
+            let item = NSMenuItem(title: title, action: #selector(contextKeepAwakeMode(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = mode.rawValue
+            keepAwakeMenu.addItem(item)
+        }
+        keepAwakeMenu.addItem(.separator())
+        for minutes in AppModel.keepAwakeDurationOptions {
+            let item = NSMenuItem(
+                title: "Turn Off After: \(AppModel.keepAwakeDurationTitle(minutes))",
+                action: #selector(contextKeepAwakeDuration(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.tag = minutes
+            keepAwakeMenu.addItem(item)
+        }
+        keepAwakeItem.submenu = keepAwakeMenu
+        menu.addItem(keepAwakeItem)
+        menu.addItem(.separator())
+
+        let appearanceItem = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
+        let appearanceMenu = NSMenu(title: "Appearance")
+        for mode in AppAppearance.allCases {
+            let item = NSMenuItem(title: mode.title, action: #selector(contextAppearance(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = mode.rawValue
+            appearanceMenu.addItem(item)
+        }
+        appearanceItem.submenu = appearanceMenu
+        menu.addItem(appearanceItem)
         menu.addItem(.separator())
 
         let preferencesItem = NSMenuItem(title: "Preferences…", action: #selector(contextPreferences(_:)), keyEquivalent: ",")
@@ -201,6 +286,42 @@ final class StatusBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
         if let lowPowerItem = menu.items.first(where: { $0.action == #selector(contextToggleLowPower(_:)) }) {
             lowPowerItem.title = model.lowPowerModeActive ? "Turn Off Low Power Mode" : "Turn On Low Power Mode"
         }
+
+        if let keepAwakeItem = menu.items.first(where: { $0.title == "Keep Awake" }),
+           let submenu = keepAwakeItem.submenu {
+            for item in submenu.items {
+                if let raw = item.representedObject as? String, let mode = KeepAwakeMode(rawValue: raw) {
+                    item.state = mode == model.keepAwakeMode ? .on : .off
+                } else if item.action == #selector(contextKeepAwakeDuration(_:)) {
+                    item.state = item.tag == model.keepAwakeDurationMinutes ? .on : .off
+                }
+            }
+        }
+
+        if let appearanceItem = menu.items.first(where: { $0.title == "Appearance" }),
+           let submenu = appearanceItem.submenu {
+            for item in submenu.items {
+                if let raw = item.representedObject as? String, let mode = AppAppearance(rawValue: raw) {
+                    item.state = mode == model.appearance ? .on : .off
+                }
+            }
+        }
+    }
+
+    @objc private func contextKeepAwakeMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let mode = KeepAwakeMode(rawValue: raw) else { return }
+        model.setKeepAwakeMode(mode)
+    }
+
+    @objc private func contextKeepAwakeDuration(_ sender: NSMenuItem) {
+        model.setKeepAwakeDuration(sender.tag)
+    }
+
+    @objc private func contextAppearance(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let mode = AppAppearance(rawValue: raw) else { return }
+        model.appearance = mode
     }
 
     @objc private func contextOpen(_ sender: Any?) {

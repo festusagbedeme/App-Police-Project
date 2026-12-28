@@ -24,6 +24,13 @@ final class AppModel: ObservableObject {
         static let lowPowerThresholdPercent = "APLowPowerThresholdPercent"
         static let throttleBackgroundApps = "APThrottleBackgroundApps"
         static let backgroundLimit = "APBackgroundLimit"
+        static let appearance = "APAppearance"
+        static let showBatteryInMenuBar = "APShowBatteryInMenuBar"
+        static let keepAwakeDurationMinutes = "APKeepAwakeDurationMinutes"
+        static let keepAwakeAutoOffLowBattery = "APKeepAwakeAutoOffLowBattery"
+        static let keepAwakeLowBatteryPercent = "APKeepAwakeLowBatteryPercent"
+        static let keepAwakeAutoOffHeat = "APKeepAwakeAutoOffHeat"
+        static let keepAwakeHeatThresholdC = "APKeepAwakeHeatThresholdC"
     }
 
     /// Limits offered for the one-click "Police" buttons, as fractions of one core.
@@ -34,6 +41,36 @@ final class AppModel: ObservableObject {
     static let backgroundLimitOptions: [Double] = [0.05, 0.10, 0.25]
     /// Battery percentages at which automatic Low Power Mode kicks in.
     static let lowPowerThresholdOptions: [Int] = [20, 30, 40, 50]
+    /// Keep Awake session lengths in minutes (0 = until turned off).
+    static let keepAwakeDurationOptions: [Int] = [0, 30, 60, 120, 240, 480]
+    /// Low battery levels (percent) at which Keep Awake switches itself off.
+    static let keepAwakeLowBatteryOptions: [Int] = [10, 15, 20, 25]
+    /// Battery temperatures (°C) at which Keep Awake switches itself off.
+    static let keepAwakeHeatOptions: [Int] = [40, 45, 50]
+
+    static func keepAwakeDurationTitle(_ minutes: Int) -> String {
+        switch minutes {
+        case 0: return "Until Turned Off"
+        case 30: return "30 Minutes"
+        case 60: return "1 Hour"
+        case 120: return "2 Hours"
+        case 240: return "4 Hours"
+        case 480: return "8 Hours"
+        default: return "\(minutes) Minutes"
+        }
+    }
+
+    static func keepAwakeDurationShortTitle(_ minutes: Int) -> String {
+        switch minutes {
+        case 0: return "Until Off"
+        case 30: return "30m"
+        case 60: return "1h"
+        case 120: return "2h"
+        case 240: return "4h"
+        case 480: return "8h"
+        default: return "\(minutes)m"
+        }
+    }
 
     // MARK: - Settings (persisted in UserDefaults, compatible with v1.1)
 
@@ -134,16 +171,91 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// App-level appearance: follow macOS or force Light/Dark for AppPolice.
+    @Published var appearance: AppAppearance {
+        didSet {
+            guard appearance != oldValue else { return }
+            defaults.set(appearance.rawValue, forKey: Keys.appearance)
+            applyAppearance()
+        }
+    }
+
+    /// Show the battery percentage next to the shield in the menu bar.
+    @Published var showBatteryInMenuBar: Bool {
+        didSet {
+            guard showBatteryInMenuBar != oldValue else { return }
+            defaults.set(showBatteryInMenuBar, forKey: Keys.showBatteryInMenuBar)
+        }
+    }
+
+    /// Session length for Keep Awake, in minutes (0 = until turned off).
+    @Published var keepAwakeDurationMinutes: Int {
+        didSet {
+            guard keepAwakeDurationMinutes != oldValue else { return }
+            defaults.set(keepAwakeDurationMinutes, forKey: Keys.keepAwakeDurationMinutes)
+        }
+    }
+
+    @Published var keepAwakeAutoOffLowBattery: Bool {
+        didSet {
+            guard keepAwakeAutoOffLowBattery != oldValue else { return }
+            defaults.set(keepAwakeAutoOffLowBattery, forKey: Keys.keepAwakeAutoOffLowBattery)
+            evaluateKeepAwakeLowBattery()
+        }
+    }
+
+    @Published var keepAwakeLowBatteryPercent: Int {
+        didSet {
+            guard keepAwakeLowBatteryPercent != oldValue else { return }
+            defaults.set(keepAwakeLowBatteryPercent, forKey: Keys.keepAwakeLowBatteryPercent)
+            evaluateKeepAwakeLowBattery()
+        }
+    }
+
+    @Published var keepAwakeAutoOffHeat: Bool {
+        didSet {
+            guard keepAwakeAutoOffHeat != oldValue else { return }
+            defaults.set(keepAwakeAutoOffHeat, forKey: Keys.keepAwakeAutoOffHeat)
+            heatStrikeCount = 0
+        }
+    }
+
+    @Published var keepAwakeHeatThresholdC: Int {
+        didSet {
+            guard keepAwakeHeatThresholdC != oldValue else { return }
+            defaults.set(keepAwakeHeatThresholdC, forKey: Keys.keepAwakeHeatThresholdC)
+            heatStrikeCount = 0
+        }
+    }
+
     @Published private(set) var launchAtLogin: Bool = false
     @Published private(set) var launchAtLoginError: String?
 
-    // MARK: Power status (read-only mirrors of PowerMonitor)
+    // MARK: Keep Awake (session state; released when AppPolice quits)
+
+    @Published private(set) var keepAwakeMode: KeepAwakeMode = .off
+    @Published private(set) var keepAwakeEndDate: Date?
+    /// Set when Keep Awake turned itself off (timer, low battery or heat).
+    @Published private(set) var keepAwakeNotice: String?
+    @Published private(set) var keepAwakeTick: Date = Date()
+
+    // MARK: Power & battery status (read-only mirrors of PowerMonitor)
 
     @Published private(set) var isOnBattery: Bool = false
     @Published private(set) var batteryPercent: Int?
     @Published private(set) var isCharging: Bool = false
     @Published private(set) var batteryMinutesRemaining: Int?
     @Published private(set) var systemLowPowerModeEnabled: Bool = false
+    @Published private(set) var batteryHealthPercent: Int?
+    @Published private(set) var batteryCondition: String?
+    @Published private(set) var batteryCycleCount: Int?
+    @Published private(set) var batteryRatedCycleCount: Int?
+    @Published private(set) var batteryTemperatureC: Double?
+    @Published private(set) var batteryFullChargeCapacity: Int?
+    @Published private(set) var batteryDesignCapacity: Int?
+    @Published private(set) var batteryPowerWatts: Double?
+    @Published private(set) var batterySystemPowerWatts: Double?
+    @Published private(set) var adapterWatts: Int?
 
     // MARK: - Runtime state
 
@@ -158,13 +270,18 @@ final class AppModel: ObservableObject {
     private let defaults = UserDefaults.standard
     private let sampler: ProcessSampler
     private let power: PowerMonitor
+    private let keepAwake = KeepAwakeController()
     private let myBundleIdentifier = Bundle.main.bundleIdentifier
+    private let debugAppearanceOverride: AppAppearance?
     private var isMonitoring = false
     private var refreshTimer: Timer?
     private var primeTimer: Timer?
     private var resumeRetryWorkItem: DispatchWorkItem?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var lastActiveAppPID: pid_t?
+    private var keepAwakeTickTimer: Timer?
+    private var keepAwakeEndTimer: Timer?
+    private var heatStrikeCount = 0
 
     /// True when Low Power Mode was switched on by the automatic battery rule
     /// (so it can be switched off again when power is reconnected or the
@@ -203,7 +320,14 @@ final class AppModel: ObservableObject {
             Keys.autoLowPowerOnBattery: false,
             Keys.lowPowerThresholdPercent: 30,
             Keys.throttleBackgroundApps: false,
-            Keys.backgroundLimit: 0.10
+            Keys.backgroundLimit: 0.10,
+            Keys.appearance: AppAppearance.system.rawValue,
+            Keys.showBatteryInMenuBar: false,
+            Keys.keepAwakeDurationMinutes: 0,
+            Keys.keepAwakeAutoOffLowBattery: true,
+            Keys.keepAwakeLowBatteryPercent: 15,
+            Keys.keepAwakeAutoOffHeat: true,
+            Keys.keepAwakeHeatThresholdC: 45
         ])
 
         cores = max(1, Int(system_ncpu()))
@@ -237,6 +361,25 @@ final class AppModel: ObservableObject {
                                             options: Self.backgroundLimitOptions,
                                             fallback: 0.10)
 
+        let environment = ProcessInfo.processInfo.environment
+        if let raw = environment["APPOLICE_DEBUG_APPEARANCE"],
+           let parsed = AppAppearance(rawValue: raw) {
+            debugAppearanceOverride = parsed
+        } else {
+            debugAppearanceOverride = nil
+        }
+        appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
+        showBatteryInMenuBar = defaults.bool(forKey: Keys.showBatteryInMenuBar)
+
+        let storedDuration = defaults.integer(forKey: Keys.keepAwakeDurationMinutes)
+        keepAwakeDurationMinutes = Self.keepAwakeDurationOptions.contains(storedDuration) ? storedDuration : 0
+        keepAwakeAutoOffLowBattery = defaults.bool(forKey: Keys.keepAwakeAutoOffLowBattery)
+        let storedLowBattery = defaults.integer(forKey: Keys.keepAwakeLowBatteryPercent)
+        keepAwakeLowBatteryPercent = Self.keepAwakeLowBatteryOptions.contains(storedLowBattery) ? storedLowBattery : 15
+        keepAwakeAutoOffHeat = defaults.bool(forKey: Keys.keepAwakeAutoOffHeat)
+        let storedHeat = defaults.integer(forKey: Keys.keepAwakeHeatThresholdC)
+        keepAwakeHeatThresholdC = Self.keepAwakeHeatOptions.contains(storedHeat) ? storedHeat : 45
+
         let loginEnabled = LaunchAtLogin.isEnabled
         launchAtLogin = loginEnabled
         defaults.set(loginEnabled, forKey: Keys.launchAtLogin)
@@ -249,12 +392,16 @@ final class AppModel: ObservableObject {
             lastActiveAppPID = front.processIdentifier
         }
         power.onChange = { [weak self] in self?.handlePowerChange() }
+        applyAppearance()
     }
 
     deinit {
         refreshTimer?.invalidate()
         primeTimer?.invalidate()
+        keepAwakeTickTimer?.invalidate()
+        keepAwakeEndTimer?.invalidate()
         resumeRetryWorkItem?.cancel()
+        keepAwake.stop()
         let center = NSWorkspace.shared.notificationCenter
         workspaceObservers.forEach { center.removeObserver($0) }
     }
@@ -291,6 +438,22 @@ final class AppModel: ObservableObject {
         evaluateAutoLowPower()
         reconcilePolicies()
         applyDebugHooksIfNeeded()
+        applyDebugKeepAwakeIfNeeded()
+    }
+
+    /// Stop background work and release the Keep Awake assertion when quitting.
+    func shutdown() {
+        stopMonitoring()
+        stopKeepAwake(notice: nil)
+    }
+
+    private func applyDebugKeepAwakeIfNeeded() {
+        let environment = ProcessInfo.processInfo.environment
+        guard let raw = environment["APPOLICE_DEBUG_KEEP_AWAKE"],
+              let mode = KeepAwakeMode(rawValue: raw),
+              mode != .off else { return }
+        let minutes = Int(environment["APPOLICE_DEBUG_KEEP_AWAKE_MINUTES"] ?? "") ?? keepAwakeDurationMinutes
+        engageKeepAwake(mode: mode, durationMinutes: minutes)
     }
 
     /// Test-only hooks driven by environment variables. They are inert during
@@ -337,6 +500,7 @@ final class AppModel: ObservableObject {
         guard !isMonitoring else { return }
         isMonitoring = true
         sampler.resetBaselines()
+        keepAwakeTick = Date()
         refreshNow()
 
         // A quick second sample gives near-instant CPU readings after opening.
@@ -730,11 +894,212 @@ final class AppModel: ObservableObject {
         isCharging = power.isCharging
         batteryMinutesRemaining = power.minutesRemaining
         systemLowPowerModeEnabled = power.systemLowPowerModeEnabled
+        batteryHealthPercent = power.batteryHealthPercent
+        batteryCondition = power.batteryCondition
+        batteryCycleCount = power.cycleCount
+        batteryRatedCycleCount = power.ratedCycleCount
+        batteryTemperatureC = power.batteryTemperatureC
+        batteryFullChargeCapacity = power.fullChargeCapacity
+        batteryDesignCapacity = power.designCapacity
+        batteryPowerWatts = power.batteryPowerWatts
+        batterySystemPowerWatts = power.systemPowerWatts
+        adapterWatts = power.adapterWatts
     }
 
     private func handlePowerChange() {
         applyPowerSnapshot()
         evaluateAutoLowPower()
+        evaluateKeepAwakeLowBattery()
+    }
+
+    /// Re-read battery health, temperature and power details (called when the
+    /// user opens the battery UI).
+    func refreshBatteryDetails() {
+        power.refreshBatteryDetails()
+        applyPowerSnapshot()
+    }
+
+    // MARK: - Appearance
+
+    private func applyAppearance() {
+        let effective = debugAppearanceOverride ?? appearance
+        NSApplication.shared.appearance = effective.nsAppearance
+    }
+
+    // MARK: - Keep Awake
+
+    /// Turn Keep Awake on in the given mode using the currently selected
+    /// session length, or turn it off.
+    func setKeepAwakeMode(_ mode: KeepAwakeMode) {
+        if mode == .off {
+            stopKeepAwake(notice: nil)
+        } else if keepAwakeMode == mode {
+            return
+        } else {
+            engageKeepAwake(mode: mode, durationMinutes: keepAwakeDurationMinutes)
+        }
+    }
+
+    /// Quick toggle used by the dashboard header button: starts Screen mode,
+    /// or turns off whichever Keep Awake mode is active.
+    func toggleKeepAwake() {
+        if keepAwakeMode == .off {
+            engageKeepAwake(mode: .screen, durationMinutes: keepAwakeDurationMinutes)
+        } else {
+            stopKeepAwake(notice: nil)
+        }
+    }
+
+    /// Change the session timer. If Keep Awake is active the countdown
+    /// restarts from now; a value of 0 means "until turned off".
+    func setKeepAwakeDuration(_ minutes: Int) {
+        let allowed = Self.keepAwakeDurationOptions.contains(minutes) ? minutes : 0
+        if keepAwakeDurationMinutes != allowed {
+            keepAwakeDurationMinutes = allowed
+        }
+        if keepAwakeMode != .off {
+            applyKeepAwakeEndDate(durationMinutes: allowed)
+            keepAwakeTick = Date()
+        }
+    }
+
+    private func engageKeepAwake(mode: KeepAwakeMode, durationMinutes: Int) {
+        guard mode != .off else { return }
+        if keepAwakeMode == mode, keepAwake.activeMode == mode {
+            applyKeepAwakeEndDate(durationMinutes: durationMinutes)
+            keepAwakeTick = Date()
+            return
+        }
+        guard keepAwake.start(mode: mode) else {
+            stopKeepAwakeTimers()
+            keepAwakeMode = .off
+            keepAwakeEndDate = nil
+            keepAwakeNotice = "AppPolice could not prevent sleep on this Mac."
+            keepAwakeTick = Date()
+            return
+        }
+        keepAwakeMode = mode
+        keepAwakeNotice = nil
+        heatStrikeCount = 0
+        applyKeepAwakeEndDate(durationMinutes: durationMinutes)
+        startKeepAwakeTimers()
+        keepAwakeTick = Date()
+    }
+
+    func stopKeepAwake(notice: String? = nil) {
+        keepAwake.stop()
+        keepAwakeMode = .off
+        keepAwakeEndDate = nil
+        stopKeepAwakeTimers()
+        heatStrikeCount = 0
+        keepAwakeNotice = notice
+        keepAwakeTick = Date()
+    }
+
+    private func applyKeepAwakeEndDate(durationMinutes: Int) {
+        if durationMinutes > 0 {
+            keepAwakeEndDate = Date().addingTimeInterval(TimeInterval(durationMinutes * 60))
+        } else {
+            keepAwakeEndDate = nil
+        }
+        scheduleKeepAwakeEndTimer()
+    }
+
+    private func startKeepAwakeTimers() {
+        stopKeepAwakeTimers()
+        // While Keep Awake is active a 30 s tick updates the countdown and
+        // checks the low-battery and battery-temperature safety limits.
+        let tick = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
+            self?.handleKeepAwakeTick()
+        }
+        RunLoop.main.add(tick, forMode: .common)
+        keepAwakeTickTimer = tick
+    }
+
+    private func stopKeepAwakeTimers() {
+        keepAwakeTickTimer?.invalidate()
+        keepAwakeTickTimer = nil
+        keepAwakeEndTimer?.invalidate()
+        keepAwakeEndTimer = nil
+    }
+
+    private func scheduleKeepAwakeEndTimer() {
+        keepAwakeEndTimer?.invalidate()
+        keepAwakeEndTimer = nil
+        guard keepAwakeMode != .off, let end = keepAwakeEndDate else { return }
+        let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in
+            self?.stopKeepAwake(notice: "Keep Awake turned off when its timer ended.")
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        keepAwakeEndTimer = timer
+    }
+
+    private func handleKeepAwakeTick() {
+        guard keepAwakeMode != .off else { return }
+        keepAwakeTick = Date()
+        if let end = keepAwakeEndDate, Date() >= end {
+            stopKeepAwake(notice: "Keep Awake turned off when its timer ended.")
+            return
+        }
+        // Refresh battery temperature / level, then check the safety limits.
+        power.refreshBatteryDetails()
+        applyPowerSnapshot()
+        evaluateKeepAwakeSafety(checkHeat: true)
+    }
+
+    private func evaluateKeepAwakeLowBattery() {
+        guard keepAwakeMode != .off,
+              keepAwakeAutoOffLowBattery,
+              isOnBattery,
+              let percent = batteryPercent,
+              percent <= keepAwakeLowBatteryPercent else { return }
+        stopKeepAwake(notice: "Keep Awake turned off automatically — battery reached \(percent)%.")
+    }
+
+    /// Called from the 30 s tick while Keep Awake is active. Heat has to be
+    /// seen on two consecutive checks (about a minute) so a brief spike does
+    /// not end the session.
+    private func evaluateKeepAwakeSafety(checkHeat: Bool) {
+        guard keepAwakeMode != .off else { return }
+        evaluateKeepAwakeLowBattery()
+        guard keepAwakeMode != .off, checkHeat else { return }
+        if keepAwakeAutoOffHeat, let temperature = batteryTemperatureC {
+            if temperature >= Double(keepAwakeHeatThresholdC) {
+                heatStrikeCount += 1
+                if heatStrikeCount >= 2 {
+                    stopKeepAwake(notice: String(
+                        format: "Keep Awake turned off automatically — battery reached %.1f°C.",
+                        temperature
+                    ))
+                }
+            } else {
+                heatStrikeCount = 0
+            }
+        } else {
+            heatStrikeCount = 0
+        }
+    }
+
+    /// "Until turned off" or a human-readable countdown, refreshed while the
+    /// 30 s Keep Awake tick runs.
+    var keepAwakeRemainingText: String {
+        _ = keepAwakeTick
+        guard keepAwakeMode != .off else { return "Off" }
+        guard let end = keepAwakeEndDate else { return "until turned off" }
+        let remaining = end.timeIntervalSinceNow
+        if remaining <= 0 { return "ending now" }
+        if remaining < 60 { return "less than a minute left" }
+        let minutes = Int((remaining / 60).rounded(.up))
+        if minutes < 60 { return "\(minutes) min left" }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        return rest == 0 ? "\(hours) hr left" : "\(hours) hr \(rest) min left"
+    }
+
+    /// One-line status for the dashboard banner and Settings.
+    var keepAwakeDetailText: String {
+        guard keepAwakeMode != .off else { return "Off" }
+        return "\(keepAwakeMode.bannerSummary) · \(keepAwakeRemainingText)"
     }
 
     /// Engage Low Power Mode automatically on battery at or below the chosen

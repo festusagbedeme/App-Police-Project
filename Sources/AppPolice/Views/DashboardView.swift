@@ -29,6 +29,11 @@ struct DashboardView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
+            if model.keepAwakeMode != .off {
+                keepAwakeBanner
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
             searchBar
 
             Divider().opacity(0.5)
@@ -43,6 +48,7 @@ struct DashboardView: View {
         .background(Color.clear)
         .animation(.easeInOut(duration: 0.18), value: model.allLimitsPaused)
         .animation(.easeInOut(duration: 0.18), value: model.lowPowerModeActive)
+        .animation(.easeInOut(duration: 0.18), value: model.keepAwakeMode)
         .onAppear {
             DispatchQueue.main.async {
                 searchFocused = true
@@ -63,7 +69,7 @@ struct DashboardView: View {
     // MARK: - Header
 
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             // The original AppPolice shield icon.
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
@@ -83,11 +89,12 @@ struct DashboardView: View {
             Spacer(minLength: 2)
 
             policeAllButton
+            keepAwakeButton
             lowPowerButton
             pauseButton
             overflowMenu
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .padding(.top, 12)
         .padding(.bottom, 10)
     }
@@ -132,6 +139,28 @@ struct DashboardView: View {
         .opacity(items.isEmpty ? 0.35 : 1)
         .help(help)
         .accessibilityLabel(title)
+    }
+
+    private var keepAwakeButton: some View {
+        let active = model.keepAwakeMode != .off
+        return Button {
+            model.toggleKeepAwake()
+        } label: {
+            Image(systemName: active ? "cup.and.saucer.fill" : "cup.and.saucer")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(active ? Color.accentColor : Color.primary)
+                .frame(width: 28, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(active ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06))
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(active
+              ? "Turn off Keep Awake (\(model.keepAwakeMode.title))"
+              : "Keep screen awake — the display and Mac stay on until you turn it off")
+        .accessibilityLabel(active ? "Turn off Keep Awake" : "Keep screen awake")
     }
 
     private var lowPowerButton: some View {
@@ -186,6 +215,29 @@ struct DashboardView: View {
                 model.toggleAllLimitsPaused()
             }
             .disabled(model.activeLimits.isEmpty)
+            Divider()
+            Picker("Keep Awake", selection: Binding(
+                get: { model.keepAwakeMode },
+                set: { model.setKeepAwakeMode($0) }
+            )) {
+                ForEach(KeepAwakeMode.allCases) { mode in
+                    Text(keepAwakeMenuTitle(mode)).tag(mode)
+                }
+            }
+            Picker("Turn Off After", selection: Binding(
+                get: { model.keepAwakeDurationMinutes },
+                set: { model.setKeepAwakeDuration($0) }
+            )) {
+                ForEach(AppModel.keepAwakeDurationOptions, id: \.self) { minutes in
+                    Text(AppModel.keepAwakeDurationTitle(minutes)).tag(minutes)
+                }
+            }
+            Divider()
+            Picker("Appearance", selection: $model.appearance) {
+                ForEach(AppAppearance.allCases) { item in
+                    Text(item.title).tag(item)
+                }
+            }
             Divider()
             Button("Preferences…") { onOpenPreferences() }
             Button("About AppPolice") { onOpenAbout() }
@@ -272,6 +324,50 @@ struct DashboardView: View {
         )
         .padding(.horizontal, 14)
         .padding(.bottom, 8)
+    }
+
+    private var keepAwakeBanner: some View {
+        let tint = Color.accentColor
+        return HStack(spacing: 8) {
+            Image(systemName: "cup.and.saucer.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(tint)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Keep Awake · \(model.keepAwakeMode.title)")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(model.keepAwakeDetailText)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button("Turn Off") {
+                model.setKeepAwakeMode(.off)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .tint(tint)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(tint.opacity(0.12))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(tint.opacity(0.28), lineWidth: 0.75)
+        )
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
+    }
+
+    private func keepAwakeMenuTitle(_ mode: KeepAwakeMode) -> String {
+        switch mode {
+        case .off: return "Off"
+        case .screen: return "Screen — display stays on"
+        case .mac: return "Mac — display may sleep"
+        }
     }
 
     // MARK: - Search, filter & sort
@@ -492,7 +588,7 @@ struct DashboardView: View {
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(.secondary)
             Spacer(minLength: 4)
-            Text("AppPolice 2.0")
+            Text("AppPolice \(appVersion)")
                 .font(.system(size: 10.5))
                 .foregroundStyle(.tertiary)
         }
@@ -541,9 +637,15 @@ struct DashboardView: View {
         model.processes.filter { $0.isLimited }.count
     }
 
+    /// Short "2.1" style version for the footer.
+    private var appVersion: String {
+        let full = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.1.0"
+        return full.split(separator: ".").prefix(2).joined(separator: ".")
+    }
+
     private var statusSummary: String {
         let count = model.activeLimits.count
-        if count == 0 { return "No CPU limits active" }
+        if count == 0 { return "No limits active" }
         if model.allLimitsPaused {
             return "\(count) limit\(count == 1 ? "" : "s") paused"
         }
