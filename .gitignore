@@ -7,6 +7,9 @@
 .Trashes
 ehthumbs.db
 Thumbs.db
-Resources/
+
+# Swift Package Manager and local build output
+.build/
+build/
 
 *.swp
