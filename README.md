@@ -5,10 +5,39 @@ usage of any running application or background process — keeping your Mac
 cool, quiet and responsive.
 
 This is a ground-up modernization of [AppPolice v1.1](https://github.com/AppPolice/AppPolice/releases/tag/v1.1):
-the UI is rebuilt with SwiftUI and AppKit, while the proven C CPU-limiter core
-is reused and updated.
+the interface is rebuilt with SwiftUI and AppKit, the classic AppPolice shield
+icons are back, and the proven C CPU-limiter core is reused and updated.
 
-![AppPolice dashboard](docs/screenshot.png)
+## Screenshots
+
+<p align="center">
+  <img src="docs/dashboard.png" alt="AppPolice dashboard with Low Power Mode active, per-app CPU limits, Police All and Police/Release buttons" width="396">
+</p>
+
+<p align="center"><sub><b>Dashboard</b> — live CPU usage, per-app limits and one-click Police/Release buttons, with Low Power Mode active at 10%.</sub></p>
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <img src="docs/settings-general.png" alt="AppPolice Settings — General tab" width="380"><br>
+      <sub><b>General</b> — system processes, restore, launch at login, sorting</sub>
+    </td>
+    <td align="center" valign="top" width="50%">
+      <img src="docs/settings-battery.png" alt="AppPolice Settings — Battery tab" width="380"><br>
+      <sub><b>Battery</b> — Low Power Mode, auto-on-battery rule, background throttling</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <img src="docs/settings-limiter.png" alt="AppPolice Settings — CPU Limiter tab" width="380"><br>
+      <sub><b>CPU Limiter</b> — quick limit, limiter interval, clear all limits</sub>
+    </td>
+    <td align="center" valign="top" width="50%">
+      <img src="docs/about.png" alt="About AppPolice window" width="300"><br>
+      <sub><b>About</b> — version, update check and project links</sub>
+    </td>
+  </tr>
+</table>
 
 ## Features
 
@@ -67,11 +96,22 @@ is reused and updated.
 - The limiter core now uses `os_unfair_lock` instead of the deprecated
   `OSAtomic` spinlock.
 
+## Download & install
+
+Get the latest build from [Releases](https://github.com/festusagbedeme/App-Police-Project/releases/latest)
+(`AppPolice-2.0.0-macOS.zip`).
+
+1. Unzip the download and move `AppPolice.app` to `/Applications`.
+2. Because the build is ad-hoc signed (not notarized), the first launch needs
+   **right-click → Open** (or allow it in System Settings → Privacy & Security).
+3. Left-click the shield in the menu bar to open the dashboard; right-click it
+   for quick actions.
+
 ## Usage
 
 - **Left-click** the shield in the menu bar to open the dashboard.
-- **Right-click** the shield for quick actions (pause/resume, preferences,
-  about, quit).
+- **Right-click** the shield for quick actions (Low Power Mode, pause/resume,
+  preferences, about, quit).
 - Click a process row to expand its inspector, then drag the slider or pick a
   preset. `No Limit` removes the limit.
 - Click **Police** on any row to immediately apply the quick limit; click
