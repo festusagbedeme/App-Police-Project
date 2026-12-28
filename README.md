@@ -68,9 +68,9 @@ icons are back, and the proven C CPU-limiter core is reused and updated.
   Power Mode it needs no special hardware or administrator rights, so older
   Macs that macOS leaves out get a real low-power mode too.
 - **Automatic Low Power Mode on battery** — optionally switches Low Power Mode
-  on when unplugged at or below a chosen battery level (20% up to 95%, so it
-  can stay on for almost the whole time you are unplugged) and off again when
-  power returns or the battery recovers.
+  on when unplugged at or below a chosen battery level (20/30/40/50/60/70/80/
+  90/95%, so it can stay on for almost the whole time you are unplugged) and
+  off again when power returns or the battery recovers.
 - **Background app throttling** — optionally caps every app that is not
   frontmost at a configurable background limit. Switching apps takes effect
   instantly in both directions; the frontmost app always runs unthrottled.
@@ -89,8 +89,10 @@ icons are back, and the proven C CPU-limiter core is reused and updated.
   moment Keep Awake is turned off or AppPolice quits.
 - **Appearance switch** — follow macOS or force Light or Dark for AppPolice
   alone, from Settings → General, the `⋯` menu or the right-click menu.
-- **Battery percentage in the menu bar** — optionally show the current level
-  next to the classic AppPolice shield.
+- **Battery percentage in the menu bar** — optionally show the live charge
+  level next to the classic AppPolice shield. While charging or discharging it
+  refreshes on a light 15-second cadence, and a fully charged battery reads
+  100% just like macOS's own indicator.
 - **Pause / resume all limits** instantly, from the dashboard or the status
   item's right-click menu.
 - **Saved limits** — limits are remembered per application/process and can be
@@ -134,7 +136,7 @@ icons are back, and the proven C CPU-limiter core is reused and updated.
 ## Download & install
 
 Get the latest build from [Releases](https://github.com/festusagbedeme/App-Police-Project/releases/latest)
-(`AppPolice-2.1.0-macOS.zip`, universal for Apple silicon and Intel).
+(`AppPolice-2.2.0-macOS.zip`, universal for Apple silicon and Intel).
 
 1. Unzip the download and move `AppPolice.app` to `/Applications`.
 2. Because the build is ad-hoc signed (not notarized), the first launch needs
@@ -188,11 +190,11 @@ Get the latest build from [Releases](https://github.com/festusagbedeme/App-Polic
 
 ## Compatibility
 
-AppPolice 2.1 keeps the same bundle identifier (`com.definemac.AppPolice`) and
+AppPolice 2.2 keeps the same bundle identifier (`com.definemac.AppPolice`) and
 preference keys as v1.1. Existing saved CPU limits, sorting, "show system
-processes" and "restore limits" settings carry over automatically. New 2.1
-options (appearance, Keep Awake, battery in the menu bar) use their own
-`AP…` keys and leave existing settings untouched.
+processes", "restore limits" and Low Power Mode settings carry over
+automatically. Newer options (appearance, Keep Awake, battery in the menu bar)
+use their own `AP…` keys and leave existing settings untouched.
 
 Requires macOS 13 Ventura or later.
 
