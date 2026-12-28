@@ -17,7 +17,7 @@ final class UpdateChecker: ObservableObject {
         if case .checking = state { return }
         state = .checking
 
-        guard let url = URL(string: "https://api.github.com/repos/AppPolice/AppPolice/releases/latest") else {
+        guard let url = URL(string: "https://api.github.com/repos/festusagbedeme/App-Police-Project/releases/latest") else {
             state = .failed("Invalid update URL.")
             return
         }
@@ -50,7 +50,7 @@ final class UpdateChecker: ObservableObject {
 
         let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let remote = (tag.hasPrefix("v") || tag.hasPrefix("V")) ? String(tag.dropFirst()) : tag
-        let fallbackURL = URL(string: "https://github.com/AppPolice/AppPolice/releases")!
+        let fallbackURL = URL(string: "https://github.com/festusagbedeme/App-Police-Project/releases")!
 
         if remote.compare(current, options: .numeric) == .orderedDescending {
             let urlString = json["html_url"] as? String
@@ -94,8 +94,8 @@ struct AboutView: View {
                 .padding(.top, 18)
 
             HStack(spacing: 16) {
-                Link("GitHub Repository", destination: URL(string: "https://github.com/AppPolice/AppPolice")!)
-                Link("Report an Issue", destination: URL(string: "https://github.com/AppPolice/AppPolice/issues")!)
+                Link("GitHub Repository", destination: URL(string: "https://github.com/festusagbedeme/App-Police-Project")!)
+                Link("Report an Issue", destination: URL(string: "https://github.com/festusagbedeme/App-Police-Project/issues")!)
             }
             .font(.system(size: 12, weight: .medium))
             .padding(.top, 14)
