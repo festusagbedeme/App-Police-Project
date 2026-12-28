@@ -40,7 +40,9 @@ final class AppModel: ObservableObject {
     /// Cap applied to applications running in the background.
     static let backgroundLimitOptions: [Double] = [0.05, 0.10, 0.25]
     /// Battery percentages at which automatic Low Power Mode kicks in.
-    static let lowPowerThresholdOptions: [Int] = [20, 30, 40, 50]
+    /// 95% lets people keep Low Power Mode on for almost the whole time they
+    /// are unplugged if they prefer maximum battery life.
+    static let lowPowerThresholdOptions: [Int] = [20, 30, 40, 50, 60, 70, 80, 90, 95]
     /// Keep Awake session lengths in minutes (0 = until turned off).
     static let keepAwakeDurationOptions: [Int] = [0, 30, 60, 120, 240, 480]
     /// Low battery levels (percent) at which Keep Awake switches itself off.

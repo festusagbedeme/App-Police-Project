@@ -68,8 +68,9 @@ icons are back, and the proven C CPU-limiter core is reused and updated.
   Power Mode it needs no special hardware or administrator rights, so older
   Macs that macOS leaves out get a real low-power mode too.
 - **Automatic Low Power Mode on battery** — optionally switches Low Power Mode
-  on when unplugged at or below a chosen battery level (20/30/40/50%) and off
-  again when power returns or the battery recovers.
+  on when unplugged at or below a chosen battery level (20% up to 95%, so it
+  can stay on for almost the whole time you are unplugged) and off again when
+  power returns or the battery recovers.
 - **Background app throttling** — optionally caps every app that is not
   frontmost at a configurable background limit. Switching apps takes effect
   instantly in both directions; the frontmost app always runs unthrottled.
@@ -113,9 +114,12 @@ icons are back, and the proven C CPU-limiter core is reused and updated.
   limiter interval is never shorter than 50 ms, cutting wakeups while keeping
   UI updates responsive.
 - Power source, battery level and macOS Low Power Mode are observed through
-  event-driven IOKit / Foundation notifications — there is no battery polling.
-  Battery health, temperature and power draw are re-read on those events and
-  while the Battery tab is open.
+  event-driven IOKit / Foundation notifications. While the battery is actually
+  charging or discharging, a light 15-second refresh keeps the percentage in
+  step with macOS (there is no timer when plugged in and full), and a fully
+  charged battery reads 100% just like the system indicator. Battery health,
+  temperature and power draw are re-read on those events and while the Battery
+  tab is open.
 - Keep Awake uses a single IOPM assertion; its 30-second safety tick only runs
   while a session is active.
 - Background throttling and automatic Low Power Mode are driven by workspace

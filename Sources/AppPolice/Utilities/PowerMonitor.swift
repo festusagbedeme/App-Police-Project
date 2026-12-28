@@ -38,6 +38,8 @@ final class PowerMonitor {
 
     private var runLoopSource: CFRunLoopSource?
     private var lowPowerObserver: NSObjectProtocol?
+    private var refreshTimer: Timer?
+    private var isFullyCharged = false
     private var lastSnapshot = ""
 
     init() {
@@ -47,6 +49,7 @@ final class PowerMonitor {
     }
 
     deinit {
+        refreshTimer?.invalidate()
         if let runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
         }
@@ -101,6 +104,7 @@ final class PowerMonitor {
         var onBattery = false
         var percent: Int?
         var charging = false
+        var charged = false
         var remaining: Int?
 
         if let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -117,10 +121,19 @@ final class PowerMonitor {
                 let state = description[kIOPSPowerSourceStateKey] as? String
                 onBattery = state == kIOPSBatteryPowerValue
                 charging = description[kIOPSIsChargingKey] as? Bool ?? false
+                charged = description[kIOPSIsChargedKey] as? Bool ?? false
                 let current = description[kIOPSCurrentCapacityKey] as? Int ?? 0
                 let maximum = description[kIOPSMaxCapacityKey] as? Int ?? 100
                 if maximum > 0 {
                     percent = min(100, max(0, Int((Double(current) / Double(maximum) * 100).rounded())))
+                }
+                // Once the battery reports itself full, macOS's own indicator
+                // shows 100% even when the raw capacity ratio is lower (worn
+                // or charge-managed batteries can sit at, say, 96% while
+                // charged). Match that so the menu bar doesn't stay below
+                // what the system shows.
+                if charged, !onBattery {
+                    percent = 100
                 }
                 if charging {
                     let toFull = description[kIOPSTimeToFullChargeKey] as? Int ?? -1
@@ -136,7 +149,30 @@ final class PowerMonitor {
         isOnBattery = onBattery
         batteryPercent = percent
         isCharging = charging
+        isFullyCharged = charged
         minutesRemaining = remaining
+        updateRefreshTimer()
+    }
+
+    /// IOKit's power-source notification is not delivered for every
+    /// percentage step while charging or discharging, so a light 15-second
+    /// refresh runs only while the battery is actually changing (on battery
+    /// or charging). When plugged in and full there is no timer at all.
+    private func updateRefreshTimer() {
+        let shouldRun = batteryPercent != nil && (isOnBattery || isCharging || !isFullyCharged)
+        if shouldRun {
+            guard refreshTimer == nil else { return }
+            let timer = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
+                self?.refresh()
+                self?.notifyIfChanged()
+            }
+            timer.tolerance = 5
+            RunLoop.main.add(timer, forMode: .common)
+            refreshTimer = timer
+        } else if let refreshTimer {
+            refreshTimer.invalidate()
+            self.refreshTimer = nil
+        }
     }
 
     // MARK: - Battery details (AppleSmartBattery)

@@ -136,11 +136,7 @@ struct PreferencesView: View {
     private var batteryTab: some View {
         Section {
             HStack(spacing: 12) {
-                Image(systemName: batterySymbol)
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(powerTint)
-                    .frame(width: 32)
-                    .accessibilityHidden(true)
+                batteryIndicator
                 VStack(alignment: .leading, spacing: 2) {
                     Text(powerSummary)
                         .font(.system(size: 13, weight: .medium))
@@ -288,15 +284,15 @@ struct PreferencesView: View {
             toggleRow(
                 title: "Turn on automatically on battery",
                 isOn: $model.autoLowPowerOnBattery,
-                caption: "Switches Low Power Mode on when running on battery at or below the chosen level, and off again once power is reconnected or the battery recovers."
+                caption: "Switches Low Power Mode on when running on battery at or below the chosen level, and off again once power is reconnected or the battery recovers. Pick a high level such as 90% or 95% to stay in Low Power Mode for almost the whole time you are unplugged."
             )
 
-            Picker("Battery level", selection: $model.lowPowerThresholdPercent) {
+            Picker("Turn on at or below", selection: $model.lowPowerThresholdPercent) {
                 ForEach(AppModel.lowPowerThresholdOptions, id: \.self) { value in
-                    Text("\(value)%").tag(value)
+                    Text("\(value)% battery").tag(value)
                 }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             .disabled(!model.autoLowPowerOnBattery)
             .opacity(model.autoLowPowerOnBattery ? 1 : 0.5)
         } header: {
@@ -533,9 +529,25 @@ struct PreferencesView: View {
         .padding(.vertical, 2)
     }
 
+    /// Battery glyph that follows the real charge level, with a bolt overlay
+    /// while charging so the icon never looks full just because it is plugged in.
+    private var batteryIndicator: some View {
+        ZStack {
+            Image(systemName: batterySymbol)
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(powerTint)
+            if model.isCharging, model.batteryPercent != nil {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 8, weight: .black))
+                    .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+            }
+        }
+        .frame(width: 32)
+        .accessibilityHidden(true)
+    }
+
     private var batterySymbol: String {
         guard let percent = model.batteryPercent else { return "powerplug" }
-        if model.isCharging { return "battery.100.bolt" }
         switch percent {
         case 88...: return "battery.100"
         case 63...: return "battery.75"
