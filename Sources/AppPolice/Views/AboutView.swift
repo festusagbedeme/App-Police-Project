@@ -125,7 +125,7 @@ struct AboutView: View {
     }
 
     private var versionString: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.2"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.3"
     }
 
     @ViewBuilder

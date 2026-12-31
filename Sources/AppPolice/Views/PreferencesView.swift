@@ -266,7 +266,7 @@ struct PreferencesView: View {
                     get: { model.lowPowerModeActive },
                     set: { model.setLowPowerMode($0) }
                 ),
-                caption: "Caps every open application, slows AppPolice's refresh rate and reduces limiter wakeups. Built in, so it works even on Macs that do not support macOS Low Power Mode."
+                caption: "Caps every open application, slows refresh and reduces limiter wakeups. Works on every Mac with no admin rights. Turning it off releases every policed app, stops background throttling and clears saved limits."
             )
 
             Picker("Application limit", selection: $model.lowPowerLimit) {

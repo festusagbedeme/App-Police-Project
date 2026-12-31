@@ -639,7 +639,7 @@ struct DashboardView: View {
 
     /// Short "2.1" style version for the footer.
     private var appVersion: String {
-        let full = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.1.0"
+        let full = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.3.0"
         return full.split(separator: ".").prefix(2).joined(separator: ".")
     }
 

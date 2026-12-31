@@ -56,6 +56,12 @@ final class PowerMonitor {
         if let lowPowerObserver {
             NotificationCenter.default.removeObserver(lowPowerObserver)
         }
+        CFNotificationCenterRemoveObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            Unmanaged.passUnretained(self).toOpaque(),
+            nil,
+            nil
+        )
     }
 
     private func installObservers() {
@@ -81,6 +87,26 @@ final class PowerMonitor {
             self?.refresh()
             self?.notifyIfChanged()
         }
+
+        // powerd also posts Darwin notifications when battery level or the
+        // remaining-time estimate changes. React to those directly so the
+        // menu bar percentage follows macOS without frequent polling.
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        let observer = Unmanaged.passUnretained(self).toOpaque()
+        let darwinCallback: CFNotificationCallback = { _, observer, _, _, _ in
+            guard let observer else { return }
+            let monitor = Unmanaged<PowerMonitor>.fromOpaque(observer).takeUnretainedValue()
+            DispatchQueue.main.async {
+                monitor.refreshPowerSourceLight()
+            }
+        }
+        for name in [
+            "com.apple.system.powersources",
+            "com.apple.system.powersources.percent",
+            "com.apple.system.powersources.timeremaining"
+        ] {
+            CFNotificationCenterAddObserver(center, observer, darwinCallback, name as CFString, nil, .deliverImmediately)
+        }
     }
 
     /// Re-read the current power source snapshot and battery details. Cheap;
@@ -89,6 +115,15 @@ final class PowerMonitor {
         readPowerSource()
         readBatteryDetails()
         systemLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    /// Lightweight refresh used for percentage changes: skips the battery
+    /// health / temperature / power-draw IORegistry reads, which are not
+    /// needed just to keep the charge level current.
+    private func refreshPowerSourceLight() {
+        readPowerSource()
+        systemLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+        notifyIfChanged()
     }
 
     /// Re-read only the AppleSmartBattery details (health, cycle count,
@@ -154,19 +189,18 @@ final class PowerMonitor {
         updateRefreshTimer()
     }
 
-    /// IOKit's power-source notification is not delivered for every
-    /// percentage step while charging or discharging, so a light 15-second
-    /// refresh runs only while the battery is actually changing (on battery
-    /// or charging). When plugged in and full there is no timer at all.
+    /// Darwin notifications are the primary trigger for percentage updates;
+    /// this slow fallback (one light check per minute) only runs while the
+    /// battery can actually change (on battery, charging, or not yet full),
+    /// and stops completely once plugged in and fully charged.
     private func updateRefreshTimer() {
         let shouldRun = batteryPercent != nil && (isOnBattery || isCharging || !isFullyCharged)
         if shouldRun {
             guard refreshTimer == nil else { return }
-            let timer = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
-                self?.refresh()
-                self?.notifyIfChanged()
+            let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+                self?.refreshPowerSourceLight()
             }
-            timer.tolerance = 5
+            timer.tolerance = 20
             RunLoop.main.add(timer, forMode: .common)
             refreshTimer = timer
         } else if let refreshTimer {

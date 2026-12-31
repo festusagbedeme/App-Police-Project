@@ -22,6 +22,7 @@ final class AppModel: ObservableObject {
         static let lowPowerLimit = "APLowPowerLimit"
         static let autoLowPowerOnBattery = "APAutoLowPowerOnBattery"
         static let lowPowerThresholdPercent = "APLowPowerThresholdPercent"
+        static let autoLowPowerSuppressed = "APAutoLowPowerSuppressed"
         static let throttleBackgroundApps = "APThrottleBackgroundApps"
         static let backgroundLimit = "APBackgroundLimit"
         static let appearance = "APAppearance"
@@ -144,7 +145,14 @@ final class AppModel: ObservableObject {
         didSet {
             guard autoLowPowerOnBattery != oldValue else { return }
             defaults.set(autoLowPowerOnBattery, forKey: Keys.autoLowPowerOnBattery)
-            evaluateAutoLowPower()
+            if !autoLowPowerOnBattery && autoLowPowerEngaged {
+                // Switching the automatic battery rule off while it is what
+                // turned Low Power Mode on behaves like turning the mode off
+                // by hand: every policed app is released.
+                setLowPowerMode(false)
+            } else {
+                evaluateAutoLowPower()
+            }
         }
     }
 
@@ -321,6 +329,7 @@ final class AppModel: ObservableObject {
             Keys.lowPowerLimit: 0.25,
             Keys.autoLowPowerOnBattery: false,
             Keys.lowPowerThresholdPercent: 30,
+            Keys.autoLowPowerSuppressed: false,
             Keys.throttleBackgroundApps: false,
             Keys.backgroundLimit: 0.10,
             Keys.appearance: AppAppearance.system.rawValue,
@@ -358,6 +367,7 @@ final class AppModel: ObservableObject {
         autoLowPowerOnBattery = defaults.bool(forKey: Keys.autoLowPowerOnBattery)
         let storedThreshold = defaults.integer(forKey: Keys.lowPowerThresholdPercent)
         lowPowerThresholdPercent = Self.lowPowerThresholdOptions.contains(storedThreshold) ? storedThreshold : 30
+        autoLowPowerSuppressed = defaults.bool(forKey: Keys.autoLowPowerSuppressed)
         throttleBackgroundApps = defaults.bool(forKey: Keys.throttleBackgroundApps)
         backgroundLimit = Self.allowedLimit(defaults.double(forKey: Keys.backgroundLimit),
                                             options: Self.backgroundLimitOptions,
@@ -441,6 +451,23 @@ final class AppModel: ObservableObject {
         reconcilePolicies()
         applyDebugHooksIfNeeded()
         applyDebugKeepAwakeIfNeeded()
+        applyDebugLowPowerOffTestIfNeeded()
+    }
+
+    /// Test-only hook: exercises turning Low Power Mode off by hand after
+    /// startup and prints the resulting state so the release-all behaviour can
+    /// be verified without UI scripting.
+    private func applyDebugLowPowerOffTestIfNeeded() {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["APPOLICE_DEBUG_LPM_OFF_TEST"] == "1" else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self else { return }
+            let before = "lpm=\(self.lowPowerModeActive) active=\(self.activeLimits.count) saved=\(self.savedLimits.count) policies=\(self.policyEntries.count) throttle=\(self.throttleBackgroundApps)"
+            self.setLowPowerMode(false)
+            let after = "lpm=\(self.lowPowerModeActive) active=\(self.activeLimits.count) saved=\(self.savedLimits.count) policies=\(self.policyEntries.count) throttle=\(self.throttleBackgroundApps) suppressed=\(self.autoLowPowerSuppressed)"
+            FileHandle.standardError.write(Data("LPM_OFF_TEST before: \(before)\nLPM_OFF_TEST after: \(after)\n".utf8))
+            NSApp.terminate(nil)
+        }
     }
 
     /// Stop background work and release the Keep Awake assertion when quitting.
@@ -858,17 +885,57 @@ final class AppModel: ObservableObject {
 
     // MARK: - Low Power Mode & power source
 
-    /// Turn the software Low Power Mode on or off explicitly.
+    /// Turn the software Low Power Mode on or off explicitly. Switching it
+    /// off releases every policed app: policy caps, background throttling,
+    /// manual limits and their saved copies are all cleared so nothing keeps
+    /// running capped after the mode is turned off.
     func setLowPowerMode(_ enabled: Bool) {
         autoLowPowerEngaged = false
         if enabled {
             autoLowPowerSuppressed = false
-        } else if autoLowPowerOnBattery, isOnBattery,
-                  let percent = batteryPercent, percent <= lowPowerThresholdPercent {
+            defaults.set(false, forKey: Keys.autoLowPowerSuppressed)
+            setLowPowerModeInternal(true)
+            return
+        }
+
+        if autoLowPowerOnBattery, isOnBattery,
+           let percent = batteryPercent, percent <= lowPowerThresholdPercent {
             // Stay off by hand until the battery recovers or power returns.
             autoLowPowerSuppressed = true
+            defaults.set(true, forKey: Keys.autoLowPowerSuppressed)
+        } else if autoLowPowerSuppressed {
+            autoLowPowerSuppressed = false
+            defaults.set(false, forKey: Keys.autoLowPowerSuppressed)
         }
-        setLowPowerModeInternal(enabled)
+
+        let wasActive = lowPowerModeActive
+        // Stop background throttling first so reconcilePolicies() cannot
+        // re-police apps while Low Power Mode is winding down.
+        if throttleBackgroundApps {
+            throttleBackgroundApps = false
+        }
+        setLowPowerModeInternal(false)
+        if wasActive {
+            releaseAllLimitsAfterLowPowerOff()
+        }
+    }
+
+    /// Release every remaining limit (including saved limits) after the user
+    /// switches Low Power Mode off, so no application is left policed.
+    private func releaseAllLimitsAfterLowPowerOff() {
+        for pid in activeLimits.keys {
+            proc_cpulim_set(pid, 0)
+        }
+        activeLimits = [:]
+        savedLimits = [:]
+        policyEntries.removeAll()
+        defaults.removeObject(forKey: Keys.applicationLimits)
+        if allLimitsPaused {
+            allLimitsPaused = false
+        }
+        for index in processes.indices {
+            processes[index].limit = 0
+        }
     }
 
     func toggleLowPowerMode() {
@@ -1123,7 +1190,10 @@ final class AppModel: ObservableObject {
                 setLowPowerModeInternal(true, persist: false)
             }
         } else {
-            autoLowPowerSuppressed = false
+            if autoLowPowerSuppressed {
+                autoLowPowerSuppressed = false
+                defaults.set(false, forKey: Keys.autoLowPowerSuppressed)
+            }
             if autoLowPowerEngaged && lowPowerModeActive {
                 autoLowPowerEngaged = false
                 setLowPowerModeInternal(false, persist: false)

@@ -24,6 +24,11 @@
 #define TASK_SCHEDULE_INTERVAL_MIN 1000000		// 1ms
 #define DISPATCH_QUEUE_LIMITER 0
 #define DISPATCH_QUEUE_UPDTASKSTATS	1
+// Tasks that were idle (no throttling needed) are only re-sampled once per
+// this many base intervals. Active tasks keep the full schedule interval.
+// This cuts idle limiter wakeups and proc_pidinfo calls dramatically when
+// many mostly-idle processes are limited (for example after Restore limits).
+#define IDLE_PROBE_MULTIPLIER 16
 
 
 /**************** Private Declarations ****************/
@@ -37,6 +42,8 @@ struct proc_taskstats_s {
 	uint64_t time;		/* process system_time + user_time */
 	uint64_t sleep_time;
 	int is_sleeping;
+	uint64_t since_probe;	/* limiter time elapsed since last CPU sample */
+	int is_active;		/* needs full-rate sampling (throttled or warming up) */
 	struct proc_taskstats_s *next;
 };
 typedef struct proc_taskstats_s *proc_taskstats_t;
@@ -57,8 +64,8 @@ static os_unfair_lock _managing_dispatch_queue_lock = OS_UNFAIR_LOCK_INIT;	// sa
 
 static void do_proc_cpulim_set(int pid, float newlim);
 static void proc_limiter_resume(void);
-static uint64_t do_sleep_loop(void);
-static uint proc_tasks_calcsleeptime(void);
+static uint64_t do_sleep_loop(uint64_t loop_interval, int *any_active);
+static uint proc_tasks_calcsleeptime(uint64_t loop_interval, int *any_active);
 static uint64_t proc_tasks_execsleeptime(void);
 static void proc_task_delete(pid_t pid);
 static void do_proc_task_delete(pid_t pid);
@@ -125,6 +132,8 @@ static void do_proc_cpulim_set(int pid, float newlim) {
 		task->time = 0;
 		task->sleep_time = 0;
 		task->is_sleeping = 0;
+		task->since_probe = 0;
+		task->is_active = 1;
 		task->next = NULL;
 		_proc_taskstats_list = task;	// make list point to the first task
 		
@@ -158,6 +167,8 @@ static void do_proc_cpulim_set(int pid, float newlim) {
 	newtask->time = 0;
 	newtask->sleep_time = 0;
 	newtask->is_sleeping = 0;
+	newtask->since_probe = 0;
+	newtask->is_active = 1;
 	newtask->next = head;
 	_proc_taskstats_list = newtask;
 }
@@ -205,7 +216,9 @@ void proc_cpulim_resume(void) {
 static void proc_limiter_resume(void) {
 	struct timespec sleepspec;
 	int64_t sleepns;
+	uint64_t loop_interval;
 	__block uint64_t loop_slept;
+	__block int loop_active;
 	dispatch_queue_t updtaskstats_queue;
 	
 	/* before resuming, make sure some values are valid */
@@ -222,15 +235,31 @@ static void proc_limiter_resume(void) {
 		reset_all_taskstats();
 	});
 	
+	// When nothing is actively being throttled there is no need to wake at
+	// the full schedule interval: sample idle tasks on a much slower cadence
+	// and switch back to the base interval as soon as one starts working.
+	loop_interval = _task_schedule_interval;
 	while (_keep_limiter_running) {
 		// While the processes, that need to, are sleeping tasks info data is being read.
 		//	We protect it by making all read/write changes to this info only happend
 		//	in serial dispatch queue "updtaskstats_queue".
+		loop_slept = 0;
+		loop_active = 0;
 		dispatch_sync(updtaskstats_queue, ^{
-			loop_slept = do_sleep_loop();
+			loop_slept = do_sleep_loop(loop_interval, &loop_active);
 		});
+		if (!_keep_limiter_running)
+			break;
 		
-		sleepns = (int64_t)(_task_schedule_interval - loop_slept);
+		if (loop_active) {
+			// Active tasks are back on the normal schedule.
+			sleepns = (int64_t)(_task_schedule_interval - loop_slept);
+			loop_interval = _task_schedule_interval;
+		} else {
+			uint64_t idle_interval = _task_schedule_interval * IDLE_PROBE_MULTIPLIER;
+			sleepns = (int64_t)(idle_interval - loop_slept);
+			loop_interval = idle_interval;
+		}
 		if (sleepns > 0) {
 			sleepspec = timespec_from_ns(sleepns);
 			nanosleep(&sleepspec, NULL);
@@ -242,13 +271,16 @@ static void proc_limiter_resume(void) {
 
 
 /*
- * Return total number of nanoseconds slept
+ * Return total number of nanoseconds slept.
+ * loop_interval is the time since the previous call (base interval while any
+ * task is active, or the longer idle interval when everything was idle).
+ * any_active is set when at least one task is being throttled or warming up.
  */
-static uint64_t do_sleep_loop(void) {
+static uint64_t do_sleep_loop(uint64_t loop_interval, int *any_active) {
 	uint ntasks_with_lim;
 	uint64_t sleptns;
 	
-	ntasks_with_lim = proc_tasks_calcsleeptime();
+	ntasks_with_lim = proc_tasks_calcsleeptime(loop_interval, any_active);
 	if (ntasks_with_lim == 0) {
 		if (opt_verbose_level)
 			fputs("[proc_cpulim] Info: There are no process tasks with limits.\n", stdout);
@@ -265,23 +297,41 @@ static uint64_t do_sleep_loop(void) {
  * Calculate how much time each task should sleep.
  * Return number of tasks that have sleep_time set.
  */
-static uint proc_tasks_calcsleeptime(void) {
+static uint proc_tasks_calcsleeptime(uint64_t loop_interval, int *any_active) {
 	struct proc_taskinfo ptinfo;
 	int numbytes;			// number of bytes returned by proc_pidinfo()
 	uint64_t time_prev;
 	uint64_t time_diff;
+	uint64_t elapsed;
+	uint64_t probe_period;
 	int64_t sleep_time;
 	int64_t work_time;
 	float cpuload;
 	proc_taskstats_t task;
 	uint ntasks_with_lim;
 	
+	*any_active = 0;
 	ntasks_with_lim = 0;
 	for (task = _proc_taskstats_list; task != NULL; task = task->next) {
 		if (task->lim == 0)
 			continue;
 		
 		++ntasks_with_lim;
+
+		// Accumulate limiter time and only query the kernel when this task
+		// is due. Idle tasks are sampled once per IDLE_PROBE_MULTIPLIER base
+		// intervals; active tasks (and newly added ones) every interval.
+		task->since_probe += loop_interval;
+		probe_period = _task_schedule_interval *
+			(task->is_active ? 1 : IDLE_PROBE_MULTIPLIER);
+		if (task->since_probe < probe_period) {
+			if (task->is_active)
+				*any_active = 1;
+			continue;
+		}
+		elapsed = task->since_probe;
+		task->since_probe = 0;
+
 		errno = 0;
 		numbytes = proc_pidinfo(task->pid, PROC_PIDTASKINFO, (uint64_t)0, &ptinfo, PROC_PIDTASKINFO_SIZE);
 		if (numbytes <= 0) {
@@ -296,14 +346,18 @@ static uint proc_tasks_calcsleeptime(void) {
 
 		
 		if (time_prev == 0) {
-			continue;			/* first run for a task */
+			// First run for a task: take a baseline and sample again on the
+			// next (fast) cycle so throttling starts promptly.
+			task->is_active = 1;
+			*any_active = 1;
+			continue;
 		}
 		
 		
 		time_diff = task->time - time_prev;
-		cpuload = (float)time_diff / _task_schedule_interval;
+		cpuload = (float)((double)time_diff / (double)elapsed);
 
-		work_time = (int64_t)(_task_schedule_interval - task->sleep_time);
+		work_time = (int64_t)elapsed - (int64_t)task->sleep_time;
 		if (work_time == 0) {
 			// If work_time of a process is nearly zero (highloaded and throttled extensively) flipping it to an opposite value
 			//	of sleep_time won't be a big deal because of the expression (cpuload - task->lim) ---> to zero, so the sleep_time
@@ -313,24 +367,30 @@ static uint proc_tasks_calcsleeptime(void) {
 			//	Otherwise, zero value of work_time will hang the process sleeping '_task_schedule_interval' nanoseconds always
 			//	despite raising the limit. E.g:
 			//		sleep_time = sleep_time + 0 * (0.01 - 0.5) / 0.5;	will yield constant sleep_time
-			work_time = (int64_t)_task_schedule_interval;
+			work_time = (int64_t)elapsed;
 		}
-		sleep_time = (int64_t)floor(task->sleep_time + work_time * (cpuload - task->lim) / MAX(cpuload, task->lim));
+		sleep_time = (int64_t)floor((double)task->sleep_time + (double)work_time * (cpuload - task->lim) / MAX(cpuload, task->lim));
 
 		if (sleep_time < 0) {
 			sleep_time = 0;
 		} else if (sleep_time > (int64_t)_task_schedule_interval) {
+			// Never pause a task for longer than one base interval, even
+			// when measuring an idle task over a longer window.
 			sleep_time = (int64_t)_task_schedule_interval;
 		}
 		
 		task->sleep_time = (uint64_t)sleep_time;
+		task->is_active = sleep_time > 0 ? 1 : 0;
+		if (task->is_active)
+			*any_active = 1;
 
 		if (opt_verbose_level)
-			printf("pid # %d, time_prev: %llu, current_time: %llu, time_diff: %llu sleep_time: %llu or %0.3f(s) Worktime(ns): %lld\n",
+			printf("pid # %d, time_prev: %llu, current_time: %llu, time_diff: %llu elapsed: %llu sleep_time: %llu or %0.3f(s) Worktime(ns): %lld\n",
 				task->pid,
 				time_prev,
 				task->time,
 				time_diff,
+				elapsed,
 				task->sleep_time,
 				(double)task->sleep_time / NANOSEC_PER_SEC,
 				work_time
@@ -541,6 +601,8 @@ static void reset_all_taskstats(void) {
 		task->time = 0;
 		task->sleep_time = 0;
 		task->is_sleeping = 0;
+		task->since_probe = 0;
+		task->is_active = 1;
 	}
 }
 
